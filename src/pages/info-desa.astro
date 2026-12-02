@@ -132,6 +132,7 @@ const categories = [
                 .map((item) => (
                   <article class="group flex min-h-full flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm transition duration-300 hover:-translate-y-1 hover:border-blue-200 hover:shadow-xl hover:shadow-slate-200/60">
                     <div class="h-1 w-full bg-gradient-to-r from-blue-600 via-blue-500 to-cyan-400"></div>
+                    {item.foto && <img src={item.foto} alt={`Foto pengumuman: ${item.judul}`} width="960" height="540" loading="lazy" decoding="async" class="aspect-video w-full bg-slate-100 object-cover" />}
                     <div class="flex flex-1 flex-col p-6 sm:p-7">
                       <div class="mb-5 flex items-center justify-between gap-3">
                         <span class="inline-flex max-w-[70%] items-center rounded-lg bg-blue-50 px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-blue-800">
@@ -150,10 +151,14 @@ const categories = [
                         {item.ringkasan || item.isi}
                       </p>
 
-                      <div class="mt-auto flex items-center justify-between gap-3 border-t border-slate-100 pt-5">
+                      <div class="mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-5">
                         <span class="text-xs font-medium text-slate-400">
                           {item.tanggal || 'Pemerintah Desa Timpik'}
                         </span>
+
+                        <button type="button" data-announcement-detail={item.id} class="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-blue-50 px-3 text-xs font-bold text-blue-800 transition hover:bg-blue-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700">
+                          Lihat Detail
+                        </button>
 
                         {item.url && (
                           <a href={item.url} target="_blank" rel="noopener noreferrer" class="text-xs font-bold text-blue-700 hover:text-blue-900">
@@ -176,6 +181,25 @@ const categories = [
       </div>
     </div>
   </section>
+
+  <div id="info-announcement-modal" class="fixed inset-0 z-[100] hidden items-center justify-center overflow-y-auto bg-slate-950/70 p-3 backdrop-blur-sm sm:p-6" role="dialog" aria-modal="true" aria-labelledby="info-announcement-modal-title" aria-hidden="true">
+    <article class="my-auto max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-white/70 bg-slate-50 shadow-2xl shadow-slate-950/40">
+      <div class="sticky top-0 z-10 flex items-start justify-between gap-4 border-b border-slate-200 bg-slate-50/95 px-5 py-4 backdrop-blur sm:px-7">
+        <div class="min-w-0">
+          <p id="info-announcement-category" class="text-xs font-bold uppercase tracking-wider text-blue-800">Pengumuman Desa</p>
+          <h2 id="info-announcement-modal-title" class="mt-1 text-xl font-extrabold leading-snug text-slate-950 sm:text-2xl"></h2>
+          <p id="info-announcement-date" class="mt-1 text-sm text-slate-500"></p>
+        </div>
+        <button id="info-announcement-close" type="button" aria-label="Tutup detail pengumuman" class="inline-flex size-11 shrink-0 items-center justify-center rounded-xl border border-slate-300 bg-white text-2xl font-semibold text-slate-700 transition hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700">&times;</button>
+      </div>
+      <img id="info-announcement-photo" alt="" width="1200" height="675" class="hidden aspect-video w-full bg-slate-200 object-cover" />
+      <div class="space-y-5 p-5 sm:p-7">
+        <p id="info-announcement-summary" class="rounded-xl border border-blue-100 bg-blue-50 p-4 text-sm font-semibold leading-7 text-blue-950"></p>
+        <p id="info-announcement-body" class="whitespace-pre-line text-sm leading-8 text-slate-700 sm:text-base"></p>
+        <a id="info-announcement-link" href="#" target="_blank" rel="noopener noreferrer" class="hidden min-h-11 w-fit items-center gap-2 rounded-xl bg-blue-700 px-5 py-2.5 text-sm font-bold text-white transition hover:bg-blue-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 focus-visible:ring-offset-2">Buka informasi terkait <span aria-hidden="true">→</span></a>
+      </div>
+    </article>
+  </div>
 
   <!-- =====================================================
        KALENDER AGENDA DESA
@@ -436,6 +460,8 @@ const categories = [
   (() => {
     const STORAGE_KEY = 'timpik_pengumuman_list';
     const grid = document.getElementById('info-pengumuman-grid');
+    const detailModal = document.getElementById('info-announcement-modal');
+    const detailClose = document.getElementById('info-announcement-close');
 
     if (!grid) return;
 
@@ -461,6 +487,22 @@ const categories = [
         return '';
       }
     };
+
+    const safeAnnouncementPhoto = (value) => {
+      try {
+        const url = new URL(String(value ?? ''));
+        return url.protocol === 'https:' &&
+          url.hostname.endsWith('.supabase.co') &&
+          url.pathname.startsWith('/storage/v1/object/public/berita/')
+          ? url.href
+          : '';
+      } catch {
+        return '';
+      }
+    };
+
+    let announcementItems = initialPengumuman;
+    let lastFocusedElement = null;
 
     const getAnnouncements = (data) => {
       if (!data || typeof data !== 'object') return null;
@@ -534,6 +576,8 @@ const categories = [
           .localeCompare(String(a.tanggal || a.dibuat_pada || ''));
       });
 
+      announcementItems = Array.isArray(items) ? items : [];
+
       grid.innerHTML = sorted.map(item => {
         const category = escapeHTML(item.kategori || 'Informasi Desa');
         const categoryClass = getCategoryStyle(item.kategori);
@@ -543,10 +587,13 @@ const categories = [
         const isImportant = String(item.prioritas || '').toLowerCase() === 'penting';
         const url = safeURL(item.url);
         const linkLabel = escapeHTML(item.label_tautan || 'Selengkapnya');
+        const photo = safeAnnouncementPhoto(item.foto);
+        const announcementId = escapeHTML(item.id || '');
 
         return `
           <article class="group flex min-h-full flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm transition duration-300 hover:-translate-y-1 hover:border-blue-200 hover:shadow-xl hover:shadow-slate-200/60">
             <div class="h-1 w-full bg-gradient-to-r from-blue-600 via-blue-500 to-cyan-400"></div>
+            ${photo ? `<img src="${escapeHTML(photo)}" alt="Foto pengumuman: ${title}" width="960" height="540" loading="lazy" decoding="async" class="aspect-video w-full bg-slate-100 object-cover">` : ''}
 
             <div class="flex flex-1 flex-col p-6 sm:p-7">
               <div class="mb-5 flex items-center justify-between gap-3">
@@ -568,10 +615,14 @@ const categories = [
                 ${description}
               </p>
 
-              <div class="mt-auto flex items-center justify-between gap-3 border-t border-slate-100 pt-5">
+              <div class="mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-5">
                 <span class="text-xs font-medium text-slate-400">
                   ${date}
                 </span>
+
+                <button type="button" data-announcement-detail="${announcementId}" class="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-blue-50 px-3 text-xs font-bold text-blue-800 transition hover:bg-blue-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700">
+                  Lihat Detail
+                </button>
 
                 ${url ? `
                   <a href="${escapeHTML(url)}" target="_blank" rel="noopener noreferrer" class="inline-flex min-h-10 items-center gap-1.5 text-xs font-bold text-blue-700 transition hover:gap-2.5 hover:text-blue-900">
@@ -589,6 +640,74 @@ const categories = [
 
       console.info(`[Pengumuman] ${published.length} pengumuman berhasil ditampilkan.`);
     };
+
+    const closeAnnouncementDetail = () => {
+      if (!detailModal) return;
+      detailModal.classList.add('hidden');
+      detailModal.classList.remove('flex');
+      detailModal.setAttribute('aria-hidden', 'true');
+      document.body.classList.remove('overflow-hidden');
+      lastFocusedElement?.focus();
+    };
+
+    const openAnnouncementDetail = (item) => {
+      if (!detailModal || !item) return;
+
+      lastFocusedElement = document.activeElement;
+      document.getElementById('info-announcement-category').textContent = item.kategori || 'Informasi Desa';
+      document.getElementById('info-announcement-modal-title').textContent = item.judul || 'Pengumuman Desa';
+      document.getElementById('info-announcement-date').textContent = item.tanggal || 'Pemerintah Desa Timpik';
+      document.getElementById('info-announcement-summary').textContent = item.ringkasan || '';
+      document.getElementById('info-announcement-body').textContent = item.isi || item.ringkasan || 'Detail pengumuman belum tersedia.';
+
+      const photo = document.getElementById('info-announcement-photo');
+      const photoURL = safeAnnouncementPhoto(item.foto);
+      if (photoURL) {
+        photo.src = photoURL;
+        photo.alt = `Foto pengumuman: ${item.judul || 'Pengumuman Desa'}`;
+        photo.classList.remove('hidden');
+      } else {
+        photo.removeAttribute('src');
+        photo.alt = '';
+        photo.classList.add('hidden');
+      }
+
+      const link = document.getElementById('info-announcement-link');
+      const linkURL = safeURL(item.url);
+      if (linkURL) {
+        link.href = linkURL;
+        link.textContent = item.label_tautan || 'Buka informasi terkait';
+        link.classList.remove('hidden');
+        link.classList.add('inline-flex');
+      } else {
+        link.removeAttribute('href');
+        link.classList.add('hidden');
+        link.classList.remove('inline-flex');
+      }
+
+      detailModal.classList.remove('hidden');
+      detailModal.classList.add('flex');
+      detailModal.setAttribute('aria-hidden', 'false');
+      document.body.classList.add('overflow-hidden');
+      detailClose?.focus();
+    };
+
+    grid.addEventListener('click', (event) => {
+      const button = event.target.closest('[data-announcement-detail]');
+      if (!button) return;
+      const item = announcementItems.find(entry => String(entry.id) === String(button.dataset.announcementDetail));
+      openAnnouncementDetail(item);
+    });
+
+    detailClose?.addEventListener('click', closeAnnouncementDetail);
+    detailModal?.addEventListener('click', (event) => {
+      if (event.target === detailModal) closeAnnouncementDetail();
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && detailModal && !detailModal.classList.contains('hidden')) {
+        closeAnnouncementDetail();
+      }
+    });
 
     // 1. Tampilkan data awal dari profil.json.
     renderAnnouncements(initialPengumuman);
